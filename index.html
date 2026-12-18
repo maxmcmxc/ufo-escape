@@ -349,20 +349,19 @@ function frame(now) {
 function look(dx, dy, sens) {
   s.theta -= dx * sens; s.phi = Math.max(-89, Math.min(89, s.phi - dy * sens));
 }
+// each physical key remembers the action it started, so its keyup always ends that same action
+const held = new Map();
 addEventListener('keydown', e => {
   if (!started) return;
   let code = e.code;
   if (e.key === 'z' || e.key === 'Z') code = 'KeyW';
   if (e.key === 'q' || e.key === 'Q') code = 'KeyA';
-  keys.add(code);
+  held.set(e.code, code); keys.add(code);
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
 });
 addEventListener('keyup', e => {
-  keys.delete(e.code);
-  if (e.key === 'z' || e.key === 'Z') keys.delete('KeyW');
-  if (e.key === 'q' || e.key === 'Q') keys.delete('KeyA');
+  keys.delete(held.get(e.code)); keys.delete(e.code); held.delete(e.code);
 });
-addEventListener('blur', () => keys.clear());
 cv.addEventListener('wheel', e => { // FreeFlyCamera::OnMouseWheel: 250 ms of vertical motion
   if (s.mode !== 'fly') return; e.preventDefault(); s.vertT = 250; s.vert = e.deltaY < 0 ? 1 : -1;
 }, {passive: false});
@@ -396,21 +395,32 @@ cv.addEventListener('pointermove', e => {
     stick.x = dx; stick.y = dy; knob.style.transform = `translate(${dx * 34}px,${dy * 34}px)`;
   } else if (e.pointerId === lookId) { look(e.clientX - lx, e.clientY - ly, 0.3); lx = e.clientX; ly = e.clientY; }
 });
+function releaseStick() { stickId = null; stick.x = stick.y = 0; stickEl.style.display = 'none'; knob.style.transform = ''; }
 const endPtr = e => {
-  if (e.pointerId === stickId) { stickId = null; stick.x = stick.y = 0; stickEl.style.display = 'none'; knob.style.transform = ''; }
+  if (e.pointerId === stickId) releaseStick();
   if (e.pointerId === lookId) lookId = null;
 };
-cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
+// listen on the window too: a finger lifted over another element, or a lost capture, still ends the drag
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(ev, endPtr, true);
+// last resort: once no finger touches the screen, nothing can be held
+for (const ev of ['touchend', 'touchcancel']) addEventListener(ev, e => { if (e.touches.length === 0) { releaseStick(); lookId = null; btnUp = btnDown = false; } }, true);
 for (const [id, set] of [['bUp', v => btnUp = v], ['bDown', v => btnDown = v]]) {
   const b = $(id);
   b.addEventListener('pointerdown', e => { e.preventDefault(); set(true); });
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => set(false));
 }
 
+// Leaving the page (app switch, notification, another tab, focus outside the game) can swallow the
+// "released" events, which left the player walking on its own: drop every held input instead.
+function resetInput() { keys.clear(); held.clear(); releaseStick(); lookId = null; btnUp = btnDown = false; dragging = false; }
+addEventListener('blur', resetInput);
+addEventListener('pagehide', resetInput);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') resetInput(); });
+
 /* ---------- menus ---------- */
 function showOverlay(text) {
   if (text) $('intro').textContent = text;
-  overlay.hidden = false; started = false; keys.clear();
+  overlay.hidden = false; started = false; resetInput();
   if (document.pointerLockElement) document.exitPointerLock();
 }
 function play(m) { Object.assign(ufo, {t: 0, parked: false}); overlay.hidden = true; started = true; setMode(m); last = performance.now(); }
