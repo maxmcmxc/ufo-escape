@@ -64,7 +64,7 @@ small{display:block;margin-top:12px;color:rgba(216,198,156,.75);font-size:13px}
 <div id="overlay">
   <div class="card">
     <h2>UFO escape</h2>
-    <p id="intro">Fly around the desert like in the original game, or switch to walk mode: get past the fence and step into the saucer's green beam to escape.</p>
+    <p id="intro">Watch the saucer fly in and park above the crates. Fly around the desert like in the original game, or walk: get past the fence, climb the crates and jump into the saucer's beam to escape.</p>
     <div id="bar"><i></i></div>
     <div class="keys" id="keys"></div>
     <div class="row">
@@ -99,8 +99,8 @@ $('keys').innerHTML = (isTouch ? [
 const gl = cv.getContext('webgl2', {alpha: false, antialias: true});
 if (!gl) { hint.textContent = 'This browser does not support WebGL 2.'; throw 0; }
 const vs = `#version 300 es
-in vec3 p; in vec2 t; in vec4 c; uniform mat4 mvp; out vec2 vt; out vec4 vc;
-void main(){ vt=t; vc=c; gl_Position=mvp*vec4(p,1.); }`;
+in vec3 p; in vec2 t; in vec4 c; uniform mat4 mvp; uniform vec3 off; uniform float scl; out vec2 vt; out vec4 vc;
+void main(){ vt=t; vc=c; gl_Position=mvp*vec4(p*scl+off,1.); }`;
 const fs = `#version 300 es
 precision mediump float; in vec2 vt; in vec4 vc; uniform sampler2D tex; uniform bool useTex; out vec4 o;
 void main(){ o = useTex ? vc*texture(tex,vt) : vc; }`;
@@ -109,10 +109,10 @@ const prog = gl.createProgram();
 gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
 gl.bindAttribLocation(prog, 0, 'p'); gl.bindAttribLocation(prog, 1, 't'); gl.bindAttribLocation(prog, 2, 'c');
 gl.linkProgram(prog); gl.useProgram(prog);
-const uMvp = gl.getUniformLocation(prog, 'mvp'), uUse = gl.getUniformLocation(prog, 'useTex');
+const uMvp = gl.getUniformLocation(prog, 'mvp'), uUse = gl.getUniformLocation(prog, 'useTex'), uOff = gl.getUniformLocation(prog, 'off'), uScl = gl.getUniformLocation(prog, 'scl');
 gl.enable(gl.DEPTH_TEST);
 gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-gl.clearColor(0, 0, 0, 1); // the original clears to black
+gl.clearColor(0.035, 0.06, 0.14, 1); // night blue (the original clears to black) so the black saucer shows against the sky
 
 /* ---------- loading ---------- */
 const texFiles = {caisse:'jpg',sand40:'jpg',sand41:'jpg',sol:'jpg',rock:'png',grass:'jpg',fence2:'png',fence4:'png',soucoupe:'jpg',halo:'png',grind:'jpg'};
@@ -147,6 +147,26 @@ function drawnFace() { // stand-in for the original photo texture, wrapped aroun
 
 let batches = [], colTris = [];
 const grid = new Map(); const G = 2;
+/* The saucer: recorded at (4, 9, 0) as in base.cpp, then flown in and parked above the top crate (11.05, 3, 61).
+   The bottom of its beam ends at BEAM_BOTTOM_Y: above what a jump reaches from the ground (3.8) or the
+   lower crates (4.8), below what it reaches from the top crate (6.8), with margins for frame timing. */
+const SAUCER_HOME = [4, 9, 0], BEAM = {bottom: -6.7, top: -0.7, rTop: 0.3, rBottom: 2.5};
+const SCALE = 3; // kinematicSaucer() in the original drew the saucer with glScalef(3.0, 3.0, 3.0)
+const BEAM_BOTTOM_Y = 5.5, PARK = [11.05, 0, 61], START = [110, 55, 230], FLIGHT = 9;
+const ufo = {x: START[0], y: START[1], z: START[2], t: 0, parked: false};
+function moveSaucer(dt) {
+  ufo.t += dt;
+  const parkY = BEAM_BOTTOM_Y - BEAM.bottom * SCALE, k = Math.min(1, ufo.t / FLIGHT), e = 1 - (1 - k) ** 3; // ease out
+  const bob = ufo.t > FLIGHT ? 0.12 * Math.sin((ufo.t - FLIGHT) * 2) : 0;
+  ufo.x = START[0] + (PARK[0] - START[0]) * e; ufo.z = START[2] + (PARK[2] - START[2]) * e;
+  ufo.y = START[1] + (parkY - START[1]) * e + Math.sin(k * Math.PI) * 15 + bob;
+  if (k >= 1 && !ufo.parked) { ufo.parked = true; if (s.mode === 'walk' && started) hint.textContent = 'The saucer has landed above the crates: climb them and jump into the beam'; }
+}
+function inBeam(x, y, z) { // y relative to the saucer, radius growing from the top of the beam to its bottom
+  const ly = (y - ufo.y) / SCALE; if (ly < BEAM.bottom || ly > BEAM.top) return false;
+  const r = SCALE * (BEAM.rTop + (BEAM.rBottom - BEAM.rTop) * (BEAM.top - ly) / (BEAM.top - BEAM.bottom));
+  return Math.hypot(x - ufo.x, z - ufo.z) < r;
+}
 function cellKey(i, j) { return i * 10007 + j; }
 
 async function load() {
@@ -159,6 +179,9 @@ async function load() {
     const k = names.indexOf(n); return k < 0 ? null : makeTex(imgs[k]);
   });
   for (const b of scene.batches) {
+    const saucer = b.group === 'saucer', beam = saucer && scene.textures[b.tex] === 'halo';
+    if (saucer) for (let i = 0; i < b.pos.length; i += 3) { b.pos[i] -= SAUCER_HOME[0]; b.pos[i + 1] -= SAUCER_HOME[1]; b.pos[i + 2] -= SAUCER_HOME[2]; }
+    if (beam) { const ys = b.pos.filter((_, i) => i % 3 === 1); BEAM.bottom = Math.min(...ys); BEAM.top = Math.max(...ys); }
     const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
     const buf = (data, loc, size, type, norm) => {
       const bo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bo); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
@@ -167,8 +190,9 @@ async function load() {
     buf(new Float32Array(b.pos), 0, 3, gl.FLOAT, false);
     buf(new Float32Array(b.uv), 1, 2, gl.FLOAT, false);
     buf(new Uint8Array(b.col), 2, 4, gl.UNSIGNED_BYTE, true);
-    batches.push({vao, n: b.pos.length / 3, tex: b.tex ? texById[b.tex] : null, blend: b.blend, depthWrite: b.depthWrite});
-    if (!b.blend) addCollision(b.pos);
+    // the beam is drawn see-through (its texture is half transparent), so the crates show through it
+    batches.push({vao, n: b.pos.length / 3, tex: b.tex ? texById[b.tex] : null, blend: b.blend || beam, depthWrite: b.depthWrite && !beam, saucer, last: beam});
+    if (!b.blend && !saucer) addCollision(b.pos);
   }
 }
 
@@ -177,7 +201,6 @@ function addCollision(p) {
   for (let i = 0; i < p.length; i += 9) {
     const t = p.slice(i, i + 9);
     const cx = (t[0] + t[3] + t[6]) / 3, cy = (t[1] + t[4] + t[7]) / 3, cz = (t[2] + t[5] + t[8]) / 3;
-    if (cx > 1.3 && cx < 6.7 && cz > -2.7 && cz < 2.7 && cy > 2.3) continue; // skip the saucer and its beam
     const area = (t[3] - t[0]) * (t[8] - t[2]) - (t[6] - t[0]) * (t[5] - t[2]);
     if (Math.abs(area) < 1e-6) continue; // vertical faces cannot be stood on
     const id = colTris.push(t) - 1;
@@ -204,7 +227,7 @@ function heightsAt(x, z) { // all surface heights under (x, z)
 /* ---------- camera and player ---------- */
 const EYE = 2.4, STEP = 0.7, BODY = 2.2, GRAV = 28, JUMP = 12.5;
 const SPAWN_FLY = {x: 0, y: 0, z: 2, theta: 0, phi: 0};      // FreeFlyCamera(Vector3D(0,0,2))
-const SPAWN_WALK = {x: 11, z: 70, theta: 180, phi: -8};       // on the grass, behind the crates
+const SPAWN_WALK = {x: 7, z: -6, theta: 0, phi: 4};           // where the saucer used to hover, behind the fence
 const s = {mode: 'fly', x: 0, y: 0, z: 2, theta: 0, phi: 0, vy: 0, onGround: false, vert: 0, vertT: 0, won: false, t0: 0, beam: 0};
 const keys = new Set(); const stick = {x: 0, y: 0}; let btnUp = false, btnDown = false, started = false;
 
@@ -227,7 +250,7 @@ function setMode(m) {
   $('mode').textContent = m === 'walk' ? 'Fly mode' : 'Walk mode';
   $('bUp').textContent = m === 'walk' ? 'Jump' : 'Up';
   $('bDown').hidden = m === 'walk';
-  hint.textContent = m === 'walk' ? 'Get past the fence and step into the green beam under the saucer' : 'Fly mode: the original free-fly camera';
+  hint.textContent = m === 'walk' ? (ufo.parked ? 'Get past the fence, climb the crates and jump into the beam' : 'Watch the saucer land, then get past the fence and climb the crates') : 'Fly mode: the original free-fly camera';
 }
 
 function update(dt) {
@@ -271,7 +294,7 @@ function update(dt) {
   s.onGround = false;
   if (s.y - EYE < g) { s.y = g + EYE; if (s.vy < 0) s.vy = 0; s.onGround = true; }
   if (s.y < -45) { spawnWalk(); hint.textContent = 'You fell off the world. Back to the start.'; }
-  if (Math.hypot(s.x - 4, s.z) < 2.2 && s.y - EYE < 8.5) {
+  if (ufo.parked && inBeam(s.x, s.y - EYE, s.z)) {
     s.won = true; s.vy = 0;
     const secs = ((performance.now() - s.t0) / 1000).toFixed(1);
     hint.textContent = `Beamed up! You escaped in the UFO in ${secs} s`;
@@ -301,7 +324,10 @@ function draw() {
   const th = s.theta * Math.PI / 180, ph = s.phi * Math.PI / 180;
   const e = [s.x, s.y, s.z], c = [s.x + Math.cos(ph) * Math.sin(th), s.y + Math.sin(ph), s.z + Math.cos(ph) * Math.cos(th)];
   gl.uniformMatrix4fv(uMvp, false, mul(perspective(70, w / h, 0.2, 1000), lookAt(e, c)));
-  for (const b of batches) { // same order and blend/depth state as the original frame
+  // original order and blend/depth state; the see-through beam goes just before the fence, whose quads hide what is drawn after them
+  const fenceB = b => b.blend && b.depthWrite;
+  for (const b of [...batches.filter(b => !b.last && !fenceB(b)), ...batches.filter(b => b.last), ...batches.filter(fenceB)]) {
+    gl.uniform3f(uOff, b.saucer ? ufo.x : 0, b.saucer ? ufo.y : 0, b.saucer ? ufo.z : 0); gl.uniform1f(uScl, b.saucer ? SCALE : 1);
     gl.bindVertexArray(b.vao);
     if (b.tex) { gl.bindTexture(gl.TEXTURE_2D, b.tex); gl.uniform1i(uUse, 1); } else gl.uniform1i(uUse, 0);
     b.blend ? gl.enable(gl.BLEND) : gl.disable(gl.BLEND);
@@ -314,7 +340,7 @@ function draw() {
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (started) update(dt);
+  if (started) { moveSaucer(dt); update(dt); }
   draw();
   requestAnimationFrame(frame);
 }
@@ -387,7 +413,7 @@ function showOverlay(text) {
   overlay.hidden = false; started = false; keys.clear();
   if (document.pointerLockElement) document.exitPointerLock();
 }
-function play(m) { overlay.hidden = true; started = true; setMode(m); last = performance.now(); }
+function play(m) { Object.assign(ufo, {t: 0, parked: false}); overlay.hidden = true; started = true; setMode(m); last = performance.now(); }
 $('playFly').onclick = () => play('fly');
 $('playWalk').onclick = () => play('walk');
 $('mode').onclick = () => { if (!started) return; setMode(s.mode === 'walk' ? 'fly' : 'walk'); $('mode').blur(); };
@@ -396,6 +422,7 @@ $('help').onclick = () => showOverlay();
 // keep the view across a page update
 window.claude?.hot?.snapshot?.(() => ({mode: s.mode, x: s.x, y: s.y, z: s.z, theta: s.theta, phi: s.phi, started}));
 
+if (location.search.includes('test')) window.__game = {s, ufo, groundBelow, inBeam};
 load().then(() => {
   $('playFly').disabled = $('playWalk').disabled = false;
   hint.textContent = isTouch ? 'Pick a mode to start' : 'Pick a mode to start. Click the game to capture the mouse.';

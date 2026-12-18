@@ -19,15 +19,16 @@ static void ident(M&a){memset(a.m,0,sizeof a.m);a.m[0]=a.m[5]=a.m[10]=a.m[15]=1;
 static void mul(M&a,const M&b){M r;for(int c=0;c<4;c++)for(int r_=0;r_<4;r_++){double s=0;for(int k=0;k<4;k++)s+=a.m[k*4+r_]*b.m[c*4+k];r.m[c*4+r_]=s;}a=r;}
 
 struct V{float x,y,z,u,v;unsigned char c[4];};
-struct Batch{int tex;bool blend;bool depthWrite;std::vector<V> v;};
+struct Batch{int tex;bool blend;bool depthWrite;int group;std::vector<V> v;};
+static int group=0; // 0 = scenery, 1 = saucer (animated in the browser)
 static std::vector<Batch> batches;
 static int boundTex=0; static bool texOn=false, blendOn=false, depthW=true;
 static float cr=1,cg=1,cb=1,ca=1, tu=0,tv=0;
 static GLenum prim; static std::vector<V> pv;
 
 static Batch& batch(){int t=texOn?boundTex:0;
-  if(batches.empty()||batches.back().tex!=t||batches.back().blend!=blendOn||batches.back().depthWrite!=depthW)
-    batches.push_back({t,blendOn,depthW,{}});
+  if(batches.empty()||batches.back().tex!=t||batches.back().blend!=blendOn||batches.back().depthWrite!=depthW||batches.back().group!=group)
+    batches.push_back({t,blendOn,depthW,group,{}});
   return batches.back();}
 static void tri(const V&a,const V&b,const V&c){Batch&B=batch();B.v.push_back(a);B.v.push_back(b);B.v.push_back(c);}
 
@@ -101,7 +102,7 @@ int main(){
   drawWater(24, 24, 19.3, 0);
   bunker(40, 0, 50, 20, 10);
   cube(10, 1, 60); cube(12.1, 1, 60); cube(11.05, 1, 62); cube(11.05, 3, 61);
-  glTranslated(4, 9, 0); glRotated(-90, 1, 0, 0); soucoupe(); glRotated(90, 1, 0, 0); glTranslated(-4, -9, 0);
+  glTranslated(4, 9, 0); glRotated(-90, 1, 0, 0); group=1; soucoupe(); group=0; glRotated(90, 1, 0, 0); glTranslated(-4, -9, 0);
   character();
   cloture(-7, 0, 3, 47, 10);
   // ---- write JSON ----
@@ -109,7 +110,7 @@ int main(){
   for(int i=0;i<13;i++)fprintf(f,"%s\"%s\"",i?",":"",names[i]);
   fprintf(f,"],\"batches\":[\n");size_t tot=0;
   for(size_t b=0;b<batches.size();b++){Batch&B=batches[b];if(B.v.empty())continue;tot+=B.v.size()/3;
-    fprintf(f,"%s{\"tex\":%d,\"blend\":%s,\"depthWrite\":%s,\"pos\":[",b?",\n":"",B.tex,B.blend?"true":"false",B.depthWrite?"true":"false");
+    fprintf(f,"%s{\"tex\":%d,%s\"blend\":%s,\"depthWrite\":%s,\"pos\":[",b?",\n":"",B.tex,B.group?"\"group\":\"saucer\",":"",B.blend?"true":"false",B.depthWrite?"true":"false");
     for(size_t i=0;i<B.v.size();i++)fprintf(f,"%s%.3g,%.3g,%.3g",i?",":"",B.v[i].x,B.v[i].y,B.v[i].z);
     fprintf(f,"],\"uv\":[");for(size_t i=0;i<B.v.size();i++)fprintf(f,"%s%.4g,%.4g",i?",":"",B.v[i].u,B.v[i].v);
     fprintf(f,"],\"col\":[");for(size_t i=0;i<B.v.size();i++)fprintf(f,"%s%d,%d,%d,%d",i?",":"",B.v[i].c[0],B.v[i].c[1],B.v[i].c[2],B.v[i].c[3]);

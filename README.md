@@ -12,7 +12,7 @@ Then go to http://localhost:8000. Opening `index.html` directly from disk does n
 
 ### Modes
 - **Fly (original):** the free-fly camera of the C++ game, with the same speed and Shift ×10 boost.
-- **Walk to the UFO:** gravity, jumping and swimming. Get past the fence and step into the saucer's green beam to escape.
+- **Walk to the UFO:** gravity, jumping and swimming. At the start the saucer flies in and parks above the crates. Get past the fence, climb the crates and jump into the beam to escape: the beam ends too high to be reached from the ground or from the lower crates, only by jumping from the top crate.
 
 ### Controls
 | | Keyboard and mouse | Phone |
@@ -26,7 +26,7 @@ Then go to http://localhost:8000. Opening `index.html` directly from disk does n
 ## How it works
 The scene is not modelled by hand. `tools/capture.cpp` compiles the original drawing code (terrain, crates, bunker, water, UFO, character, fence) against stand-ins for the OpenGL calls, runs it once and saves every triangle with its texture, colour and transparency to `scene.json`. `index.html` replays them with WebGL 2 in the same order, so the scene matches the native game, including the terrain generated with `rand()`.
 
-Differences from the original: the character's face is a drawn stand-in for the photo texture, there is no music, and walk mode is new.
+Differences from the original: the character's face is a drawn stand-in for the photo texture, there is no music, and walk mode is new. The saucer's arrival brings back the intro of `kinematicSaucer()`, which is commented out in the C++ code, at the ×3 scale it used. The sky is night blue instead of black so the saucer shows against it, and the beam is drawn see-through.
 
 ## Rebuild after changing the C++ scene
 On Linux, with `g++ libglu1-mesa-dev libsdl2-dev imagemagick pngquant` installed:
